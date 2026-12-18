@@ -1,0 +1,44 @@
+---
+title: "slides-to-pdf demo"
+subtitle: "A test deck for the slides-to-pdf action"
+format:
+  revealjs:
+    # One self-contained file, so the tests can copy the rendered HTML
+    # anywhere without its *_files folder.
+    embed-resources: true
+    slide-number: true
+---
+
+<!--
+The tests count pages, so keep this deck at exactly 4 slides (the title
+slide plus the three below), and do not add fragments or vertical slides,
+which decktape would export as extra pages. If you change the number of
+slides, update DEMO_PAGES in .github/workflows/test.yml.
+-->
+
+## Text
+
+- decktape opens the deck in headless Chrome
+- and prints each slide to one PDF page
+- this deck has no code cells, so it renders without R or Python
+
+## Layout
+
+:::: {.columns}
+::: {.column width="50%"}
+**Left column**
+
+Quarto's two-column layout.
+:::
+::: {.column width="50%"}
+**Right column**
+
+```bash
+deck2pdf.sh talk.qmd
+```
+:::
+::::
+
+## The end
+
+Converted with [decktape](https://github.com/astefanutti/decktape).

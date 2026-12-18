@@ -1,0 +1,193 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Slides in tests/demo.qmd: the title slide plus three.
+  DEMO_PAGES: 4
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: shellcheck
+        run: shellcheck deck2pdf.sh tests/expect-pdfs.sh
+
+      - name: --help prints the usage
+        run: ./deck2pdf.sh --help | grep -q '^Usage:'
+
+  action:
+    name: Action (Docker)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install pdfinfo
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+
+      # .qmd input: the action installs Quarto and renders it first. -------
+
+      - name: Convert a .qmd file
+        id: qmd
+        uses: ./
+        with:
+          input: tests/demo.qmd
+          output-dir: out/qmd
+          upload: false
+
+      - name: Check
+        env:
+          PDFS: ${{ steps.qmd.outputs.pdfs }}
+        run: tests/expect-pdfs.sh "$DEMO_PAGES" out/qmd/demo.pdf
+
+      # The deck rendered above is self-contained (embed-resources), so it
+      # can be copied around to build the HTML test cases.
+      - name: Make HTML test decks
+        run: |
+          mkdir -p "decks/with space" decks/site/a/intro decks/site/b/intro
+          cp tests/demo.html "decks/with space/my deck.html"
+          cp tests/demo.html decks/site/a/intro/index.html
+          cp tests/demo.html decks/site/b/intro/index.html
+          cp tests/demo.html decks/site/talk.html
+
+      # A quoted path with spaces and quoted decktape arguments. -----------
+
+      - name: Convert a path with spaces, with decktape arguments
+        id: spaces
+        uses: ./
+        with:
+          input: '"decks/with space/my deck.html"'
+          decktape-args: --slides 1-2 --chrome-arg="--lang=en-US"
+          upload: false
+
+      - name: Check
+        env:
+          PDFS: ${{ steps.spaces.outputs.pdfs }}
+        run: tests/expect-pdfs.sh 2 "decks/with space/my deck.pdf"
+
+      # A folder, with each PDF written next to its deck. index.html takes
+      # its folder's name. ----------------------------------------------------
+
+      - name: Convert a folder
+        id: folder
+        uses: ./
+        with:
+          input: decks/site
+          upload: false
+
+      - name: Check
+        env:
+          PDFS: ${{ steps.folder.outputs.pdfs }}
+        run: |
+          tests/expect-pdfs.sh "$DEMO_PAGES" \
+            decks/site/a/intro/intro.pdf \
+            decks/site/b/intro/intro.pdf \
+            decks/site/talk.pdf
+
+      # The same folder into one output-dir: a/intro and b/intro would both
+      # become intro.pdf, so the action must fail before converting anything.
+
+      - name: Convert a folder whose PDF names clash (must fail)
+        id: clash
+        continue-on-error: true
+        uses: ./
+        with:
+          input: decks/site
+          output-dir: out/clash
+          upload: false
+
+      - name: Check
+        env:
+          OUTCOME: ${{ steps.clash.outcome }}
+        run: |
+          if [[ "$OUTCOME" != failure ]]; then
+            echo "::error::clashing PDF names were not rejected (outcome: $OUTCOME)"
+            exit 1
+          fi
+          if compgen -G 'out/clash/*.pdf' >/dev/null; then
+            echo "::error::PDFs were written before the clash was reported"
+            exit 1
+          fi
+          echo "ok: the clash was rejected and nothing was converted"
+
+      # A glob and a plain path on separate lines that name the same deck:
+      # it is converted once. ------------------------------------------------
+
+      - name: Convert a glob and a duplicate
+        id: glob
+        uses: ./
+        with:
+          input: |
+            decks/site/*.html
+            decks/site/talk.html
+          output-dir: out/glob
+          upload: false
+
+      - name: Check
+        env:
+          PDFS: ${{ steps.glob.outputs.pdfs }}
+        run: tests/expect-pdfs.sh "$DEMO_PAGES" out/glob/talk.pdf
+
+      # A URL served from the runner, and the artifact upload. -----------
+
+      - name: Serve the demo deck
+        run: |
+          python3 -m http.server 8000 --directory tests >/dev/null 2>&1 &
+          for _ in $(seq 20); do
+            curl -sf http://localhost:8000/demo.html >/dev/null && exit 0
+            sleep 0.5
+          done
+          echo "::error::the test server did not start"
+          exit 1
+
+      - name: Convert a URL and upload the PDF
+        id: url
+        uses: ./
+        with:
+          input: http://localhost:8000/demo.html
+          output-dir: out/url
+          artifact-name: test-pdfs
+
+      - name: Check
+        env:
+          PDFS: ${{ steps.url.outputs.pdfs }}
+        run: tests/expect-pdfs.sh "$DEMO_PAGES" out/url/demo.pdf
+
+  npx:
+    name: Script (npx)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install pdfinfo
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+
+      - uses: quarto-dev/quarto-actions/setup@v2
+
+      - name: Convert with decktape from npm
+        id: npx
+        run: |
+          {
+            echo 'pdfs<<EOF'
+            ./deck2pdf.sh --runner npx --output-dir out tests/demo.qmd
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check
+        env:
+          PDFS: ${{ steps.npx.outputs.pdfs }}
+        run: tests/expect-pdfs.sh "$DEMO_PAGES" out/demo.pdf

@@ -1,0 +1,5 @@
+# Output of rendering and converting the test deck
+tests/*.html
+tests/*_files/
+.quarto/
+*.pdf

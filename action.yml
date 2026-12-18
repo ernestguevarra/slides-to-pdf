@@ -1,0 +1,173 @@
+name: Slides to PDF
+description: >
+  Render Quarto presentations and convert HTML slide decks (files, folders or
+  URLs) to PDF with decktape.
+branding:
+  icon: file-text
+  color: blue
+
+inputs:
+  input:
+    description: >
+      What to convert: .qmd files, .html files, folders, http(s) URLs or glob
+      patterns (e.g. presentations/*.html), separated by spaces or new lines.
+      Quote a path that contains spaces or quotes ("my talk.qmd").
+      .qmd files are rendered with Quarto first.
+    required: true
+  output-dir:
+    description: >
+      Folder to write the PDFs to. Empty (the default) writes each PDF next to
+      its input, and PDFs of URLs to the workspace root.
+    required: false
+    default: ''
+  render:
+    description: Render folder inputs as Quarto projects before converting them.
+    required: false
+    default: 'false'
+  plugin:
+    description: decktape plugin (automatic, reveal, remark, generic, ...).
+    required: false
+    default: automatic
+  size:
+    description: Slide size as WIDTHxHEIGHT, e.g. 1920x1080. Empty uses decktape's default.
+    required: false
+    default: ''
+  decktape-args:
+    description: >
+      Extra arguments passed to decktape, e.g. "--slides 1-10 --pause 2000".
+      They are split like a shell would split them, so quote an argument that
+      contains spaces: --chrome-arg="--lang=en US".
+    required: false
+    default: ''
+  decktape-image:
+    description: >
+      Docker image used to run decktape. Pinned so that PDFs do not change
+      when decktape does; newer images are published at
+      ghcr.io/astefanutti/decktape (Docker Hub stopped at 3.12).
+    required: false
+    default: ghcr.io/astefanutti/decktape:3.17.0
+  quarto-version:
+    description: >
+      Quarto version to install when an input needs rendering. Use "none" when
+      Quarto (and R or Python, if the decks run code) is already set up.
+    required: false
+    default: release
+  upload:
+    description: Upload the PDFs as a workflow artifact.
+    required: false
+    default: 'true'
+  artifact-name:
+    description: Name of the uploaded artifact.
+    required: false
+    default: slides-pdf
+
+outputs:
+  pdfs:
+    description: The PDFs written, one path per line.
+    value: ${{ steps.convert.outputs.pdfs }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check whether Quarto is needed
+      id: check
+      shell: bash
+      env:
+        INPUT: ${{ inputs.input }}
+        RENDER: ${{ inputs.render }}
+        QUARTO_VERSION: ${{ inputs.quarto-version }}
+      run: |
+        need=false
+        if [[ "$RENDER" == "true" ]] || grep -Eiq "\\.(qmd|rmd|ipynb)[\"']?([[:space:]]|\$)" <<<"$INPUT"; then
+          need=true
+        fi
+        if [[ "$QUARTO_VERSION" == "none" ]] || command -v quarto >/dev/null 2>&1; then
+          need=false
+        fi
+        echo "install-quarto=$need" >> "$GITHUB_OUTPUT"
+
+    - name: Set up Quarto
+      if: steps.check.outputs.install-quarto == 'true'
+      uses: quarto-dev/quarto-actions/setup@v2
+      with:
+        version: ${{ inputs.quarto-version }}
+
+    - name: Convert to PDF
+      id: convert
+      shell: bash
+      env:
+        INPUT: ${{ inputs.input }}
+        OUTPUT_DIR: ${{ inputs.output-dir }}
+        RENDER: ${{ inputs.render }}
+        SIZE: ${{ inputs.size }}
+        DECKTAPE_ARGS: ${{ inputs.decktape-args }}
+        DECK2PDF_PLUGIN: ${{ inputs.plugin }}
+        DECK2PDF_IMAGE: ${{ inputs.decktape-image }}
+      run: |
+        set -euo pipefail
+        shopt -s globstar
+
+        args=()
+        [[ -n "$OUTPUT_DIR" ]] && args+=(--output-dir "$OUTPUT_DIR")
+        [[ "$RENDER" == "true" ]] && args+=(--render)
+        [[ -n "$SIZE" ]] && args+=(--size "$SIZE")
+
+        # Split $1 into WORDS the way a shell would, honouring '...' and "..."
+        # quotes and backslashes, but without running or expanding anything
+        # in it (xargs only parses quotes).
+        split_words() {
+          WORDS=()
+          [[ -n "${1//[[:space:]]/}" ]] || return 0
+          local tmp w
+          tmp="$(mktemp)"
+          if ! printf '%s\n' "$1" | xargs printf '%s\0' >"$tmp"; then
+            rm -f "$tmp"
+            echo "::error::could not split the '$2' input: check its quotes"
+            exit 1
+          fi
+          while IFS= read -r -d '' w; do WORDS+=("$w"); done <"$tmp"
+          rm -f "$tmp"
+        }
+
+        # Expand globs in each input word; a word that matches nothing is
+        # passed through so that deck2pdf.sh reports it. IFS is emptied so
+        # that a quoted path with spaces is not split again.
+        split_words "$INPUT" input
+        items=()
+        for word in ${WORDS[@]+"${WORDS[@]}"}; do
+          if [[ "$word" =~ ^https?:// ]]; then
+            items+=("$word")
+            continue
+          fi
+          shopt -s nullglob
+          old_ifs="$IFS"; IFS=
+          matches=($word)
+          IFS="$old_ifs"
+          shopt -u nullglob
+          if [[ ${#matches[@]} -gt 0 ]]; then
+            items+=("${matches[@]}")
+          else
+            items+=("$word")
+          fi
+        done
+
+        split_words "$DECKTAPE_ARGS" decktape-args
+        extra=()
+        if [[ ${#WORDS[@]} -gt 0 ]]; then
+          extra=(-- "${WORDS[@]}")
+        fi
+
+        pdfs="$(bash "$GITHUB_ACTION_PATH/deck2pdf.sh" "${args[@]}" "${items[@]}" "${extra[@]}")"
+        {
+          echo 'pdfs<<__DECK2PDF_EOF__'
+          echo "$pdfs"
+          echo '__DECK2PDF_EOF__'
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Upload PDFs
+      if: inputs.upload == 'true'
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ steps.convert.outputs.pdfs }}
+        if-no-files-found: error
