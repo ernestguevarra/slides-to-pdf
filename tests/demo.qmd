@@ -1,4 +1,11 @@
 ---
+# The tests count pages, so keep this deck at exactly 4 slides (the title
+# slide plus the three below), and do not add fragments or vertical slides,
+# which decktape would export as extra pages. If you change the number of
+# slides, update DEMO_PAGES in .github/workflows/test.yml.
+#
+# Keep notes like this one in the YAML header: anything placed before the
+# first "##" heading, even an HTML comment, becomes an extra, untitled slide.
 title: "slides-to-pdf demo"
 subtitle: "A test deck for the slides-to-pdf action"
 format:
@@ -8,13 +15,6 @@ format:
     embed-resources: true
     slide-number: true
 ---
-
-<!--
-The tests count pages, so keep this deck at exactly 4 slides (the title
-slide plus the three below), and do not add fragments or vertical slides,
-which decktape would export as extra pages. If you change the number of
-slides, update DEMO_PAGES in .github/workflows/test.yml.
--->
 
 ## Text
 

@@ -219,8 +219,9 @@ the workflow.
 
 ### Releasing
 
-Tag each release with its full version, then move the major tag that users
-reference to it:
+Move the entries under "Unreleased" in [`CHANGELOG.md`](CHANGELOG.md) to a
+new version heading. Then tag the release with its full version, and move the
+major tag that users reference to it:
 
 ```bash
 git tag -a v1.0.0 -m "v1.0.0"
@@ -228,3 +229,7 @@ git tag -f v1 v1.0.0
 git push origin v1.0.0
 git push -f origin v1
 ```
+
+## License
+
+[MIT](LICENSE). decktape, which this action runs, is MIT-licensed too.
