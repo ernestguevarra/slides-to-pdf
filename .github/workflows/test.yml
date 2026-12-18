@@ -15,7 +15,7 @@ concurrency:
 
 env:
   # Slides in tests/demo.qmd: the title slide plus three.
-  DEMO_PAGES: 4
+  DEMO_PAGES: 5
 
 jobs:
   lint:
